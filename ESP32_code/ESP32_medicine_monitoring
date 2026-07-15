@@ -1,0 +1,178 @@
+#include <WiFi.h>
+#include <PubSubClient.h>
+#include <DHT.h>
+
+// ---------------- WIFI DETAILS ----------------
+const char* ssid = "DLPS_13321";
+const char* password = "gunjal@212#";
+
+// ---------------- THINGSBOARD ----------------
+const char* mqtt_server = "thingsboard.cloud";
+const char* token = "YOUR_ACCESS_TOKEN";
+
+// ---------------- DHT11 ----------------
+#define DHTPIN 13
+#define DHTTYPE DHT11
+
+// ---------------- IR SENSOR ----------------
+#define IR_PIN 14
+
+// ---------------- BUZZER ----------------
+#define BUZZER_PIN 27
+
+// ---------------- TCS3200 PINS ----------------
+#define S0 18
+#define S1 19
+#define S2 21
+#define S3 22
+#define SENSOR_OUT 23
+
+WiFiClient espClient;
+PubSubClient client(espClient);
+DHT dht(DHTPIN, DHTTYPE);
+
+bool medicine_present = false;
+
+// ---------------- WIFI ----------------
+void setup_wifi() {
+
+  delay(10);
+
+  Serial.println();
+  Serial.print("Connecting to WiFi");
+
+  WiFi.begin(ssid, password);
+
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+
+  Serial.println("\nWiFi Connected!");
+  Serial.print("IP Address: ");
+  Serial.println(WiFi.localIP());
+}
+
+// ---------------- MQTT ----------------
+void reconnect() {
+
+  while (!client.connected()) {
+
+    Serial.println("Connecting to ThingsBoard...");
+
+    if (client.connect("MedicineBox001", token, "")) {
+
+      Serial.println("Connected!");
+
+    } else {
+
+      Serial.print("MQTT State: ");
+      Serial.println(client.state());
+
+      delay(5000);
+    }
+  }
+}
+
+// ---------------- MEDICINE DETECTION ----------------
+bool checkMedicinePresence() {
+
+  digitalWrite(S2, LOW);
+  digitalWrite(S3, LOW);
+
+  int redFrequency = pulseIn(SENSOR_OUT, LOW);
+
+  Serial.print("Red Frequency: ");
+  Serial.println(redFrequency);
+
+  // Medicine absent if red frequency < 15
+  if (redFrequency > 0 && redFrequency < 15) {
+    return false;
+  } else {
+    return true;
+  }
+}
+
+void setup() {
+
+  Serial.begin(115200);
+
+  WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);
+
+  pinMode(IR_PIN, INPUT);
+
+  pinMode(BUZZER_PIN, OUTPUT);
+  digitalWrite(BUZZER_PIN, LOW);
+
+  dht.begin();
+
+  pinMode(S0, OUTPUT);
+  pinMode(S1, OUTPUT);
+  pinMode(S2, OUTPUT);
+  pinMode(S3, OUTPUT);
+  pinMode(SENSOR_OUT, INPUT);
+
+  digitalWrite(S0, HIGH);
+  digitalWrite(S1, LOW);
+
+  setup_wifi();
+
+  client.setServer(mqtt_server, 1883);
+}
+
+void loop() {
+
+  if (!client.connected()) {
+    reconnect();
+  }
+
+  client.loop();
+
+  float temperature = dht.readTemperature();
+
+  int irState = digitalRead(IR_PIN);
+
+  if (irState == LOW)
+    digitalWrite(BUZZER_PIN, HIGH);
+  else
+    digitalWrite(BUZZER_PIN, LOW);
+
+  medicine_present = checkMedicinePresence();
+
+  Serial.println("----------------------");
+  Serial.print("Temperature: ");
+  Serial.println(temperature);
+
+  Serial.print("IR State: ");
+  Serial.println(irState);
+
+  Serial.print("Medicine Present: ");
+  Serial.println(medicine_present ? "YES" : "NO");
+
+  String payload = "{";
+
+  payload += "\"temperature\":";
+  payload += temperature;
+  payload += ",";
+
+  payload += "\"box_open\":";
+  payload += (irState == LOW ? "true" : "false");
+  payload += ",";
+
+  payload += "\"buzzer_status\":";
+  payload += (irState == LOW ? "true" : "false");
+  payload += ",";
+
+  payload += "\"medicine_present\":";
+  payload += (medicine_present ? "true" : "false");
+
+  payload += "}";
+
+  Serial.print("Sending: ");
+  Serial.println(payload);
+
+  client.publish("v1/devices/me/telemetry", payload.c_str());
+
+  delay(5000);
+} 
